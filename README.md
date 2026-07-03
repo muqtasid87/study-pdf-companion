@@ -28,6 +28,15 @@ A small test lecture is included at `sample/sample-lecture.pdf` (regenerate with
 
 On tablets: stylus draws (fingers pan/zoom — palm rejection), single-finger swipe changes slides, pinch zooms, double-tap resets zoom.
 
+## Cross-device sync
+
+Two mechanisms, sharing the same merge logic (per-lecture last-writer-wins by `lastOpened`; settings by `updatedAt`; PDFs never sync — state re-attaches by content hash when the same file is opened):
+
+- **Automatic (GitHub gist):** in ⚙ settings, paste a GitHub token with only the `gist` scope (create at github.com/settings/tokens) on each device. The app pulls on load/return-to-home and pushes ~5 s after changes, into a secret gist. The token stays in that device's localStorage and is never part of the synced payload.
+- **Manual (file):** home-screen Export/Import progress buttons move one small JSON file between devices.
+
+Don't study the *same* lecture on two devices simultaneously — last writer wins per lecture.
+
 ## Testing
 
 `scripts/smoke.mjs` drives the built app end to end in headless Chrome (open → navigate → delete/undo/redo → highlight → clipboard → export → persistence across reload). It needs `puppeteer-core` and a Chrome binary:
