@@ -1,7 +1,15 @@
 import { useRef, useState } from 'react';
 
-export default function HomeScreen({ docs, onOpenFile, onOpenRecent, onDeleteDoc }) {
+export default function HomeScreen({
+  docs,
+  onOpenFile,
+  onOpenRecent,
+  onDeleteDoc,
+  onExportSync,
+  onImportSync,
+}) {
   const fileRef = useRef(null);
+  const importRef = useRef(null);
   const [dragging, setDragging] = useState(false);
 
   const handleDrop = (e) => {
@@ -41,6 +49,36 @@ export default function HomeScreen({ docs, onOpenFile, onOpenRecent, onDeleteDoc
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) onOpenFile(f);
+            e.target.value = '';
+          }}
+        />
+      </div>
+
+      <div className="sync-row">
+        {docs.length > 0 && (
+          <button
+            className="text-btn"
+            title="Download one small file with all progress, highlights and settings"
+            onClick={onExportSync}
+          >
+            ⬆ Export progress
+          </button>
+        )}
+        <button
+          className="text-btn"
+          title="Merge a progress file exported on another device"
+          onClick={() => importRef.current?.click()}
+        >
+          ⬇ Import progress
+        </button>
+        <input
+          ref={importRef}
+          type="file"
+          accept="application/json,.json"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) onImportSync(f);
             e.target.value = '';
           }}
         />

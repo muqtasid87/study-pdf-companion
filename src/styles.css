@@ -572,6 +572,13 @@ textarea:focus {
   font-size: 40px;
 }
 
+.sync-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 10px;
+}
+
 .home-recent-title {
   margin: 36px 0 12px;
   font-size: 16px;

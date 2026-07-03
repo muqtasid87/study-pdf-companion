@@ -5,6 +5,7 @@ import { loadPdf, friendlyPdfError } from './lib/pdfEngine';
 import { docReducer, makeInitialState, nextRemaining } from './state/docReducer';
 import { copySlideForAI, buildSessionPrompt, openAiPopup } from './lib/ai';
 import { exportStudiedPdf, downloadBlob } from './lib/exportPdf';
+import { buildSyncData, importSyncData } from './lib/syncFile';
 import { clearThumbsFor } from './lib/thumbs';
 import HomeScreen from './components/HomeScreen';
 import Toolbar, { HIGHLIGHT_COLORS } from './components/Toolbar';
@@ -280,6 +281,33 @@ export default function App() {
     }
   }, [pdf, docMeta, state.deleted, state.strokesByPage, showToast]);
 
+  const handleExportSync = useCallback(async () => {
+    const data = await buildSyncData();
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    downloadBlob(blob, `study-companion-sync-${new Date().toISOString().slice(0, 10)}.json`);
+    showToast('Progress file exported — import it on your other device.');
+  }, [showToast]);
+
+  const handleImportSync = useCallback(
+    async (file) => {
+      try {
+        const res = await importSyncData(JSON.parse(await file.text()));
+        if (res.settingsApplied) {
+          const saved = await db.getSettings();
+          setSettings({ ...DEFAULT_SETTINGS, ...saved });
+          if (saved?.defaultColor) setColor(saved.defaultColor);
+        }
+        await refreshHomeDocs();
+        const parts = [`${res.updated} lecture${res.updated === 1 ? '' : 's'} updated`, `${res.added} added`];
+        if (res.kept) parts.push(`${res.kept} kept (newer on this device)`);
+        showToast(`Imported: ${parts.join(', ')}.`);
+      } catch (err) {
+        showToast(`Import failed: ${err.message}`);
+      }
+    },
+    [refreshHomeDocs, showToast]
+  );
+
   // ---- Keyboard shortcuts ---------------------------------------------------
 
   useEffect(() => {
@@ -329,6 +357,8 @@ export default function App() {
           docs={homeDocs}
           onOpenFile={openFile}
           onOpenRecent={openRecent}
+          onExportSync={handleExportSync}
+          onImportSync={handleImportSync}
           onDeleteDoc={async (d) => {
             if (window.confirm(`Remove "${d.lectureTitle || d.fileName}" and its saved progress?`)) {
               await db.deleteDocument(d.hash);
@@ -365,7 +395,7 @@ export default function App() {
         color={color}
         setColor={(c) => {
           setColor(c);
-          const next = { ...settings, defaultColor: c };
+          const next = { ...settings, defaultColor: c, updatedAt: Date.now() };
           setSettings(next);
           db.saveSettings(next);
         }}
@@ -478,8 +508,9 @@ export default function App() {
           defaultTemplate={DEFAULT_TEMPLATE}
           onClose={() => setModal(null)}
           onSave={async (nextSettings, docNames) => {
-            setSettings(nextSettings);
-            await db.saveSettings(nextSettings);
+            const stamped = { ...nextSettings, updatedAt: Date.now() };
+            setSettings(stamped);
+            await db.saveSettings(stamped);
             if (docNames) {
               const meta = { ...docMeta, ...docNames };
               setDocMeta(meta);
