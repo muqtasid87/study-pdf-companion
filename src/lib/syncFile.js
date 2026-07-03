@@ -29,7 +29,8 @@ export async function buildSyncData() {
 
 // Merge policy: per document, last-writer-wins by lastOpened; settings by
 // updatedAt. Local cached-file flags are preserved (bytes never sync).
-export async function importSyncData(data) {
+// skipHashes: documents to leave untouched (e.g. the one currently open).
+export async function importSyncData(data, { skipHashes = [] } = {}) {
   if (!data || data.app !== 'study-pdf-companion') {
     throw new Error('Not a Study PDF Companion sync file.');
   }
@@ -39,12 +40,17 @@ export async function importSyncData(data) {
   if (!Array.isArray(data.documents)) {
     throw new Error('Malformed sync file.');
   }
+  const skip = new Set(skipHashes);
   let updated = 0;
   let added = 0;
   let kept = 0;
   for (const doc of data.documents) {
     const hash = doc?.meta?.hash;
     if (!hash || typeof doc.meta.pageCount !== 'number') continue;
+    if (skip.has(hash)) {
+      kept++;
+      continue;
+    }
     const local = await db.getDocument(hash);
     if (local && (local.lastOpened ?? 0) >= (doc.meta.lastOpened ?? 0)) {
       kept++;

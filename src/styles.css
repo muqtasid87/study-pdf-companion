@@ -575,8 +575,29 @@ textarea:focus {
 .sync-row {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 4px;
   margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.sync-status {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-right: 4px;
+}
+
+.sync-status-error,
+.sync-error {
+  color: var(--danger);
+}
+
+.sync-actions {
+  justify-content: flex-start;
+}
+
+.modal a {
+  color: var(--accent);
 }
 
 .home-recent-title {

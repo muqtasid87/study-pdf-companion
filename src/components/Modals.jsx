@@ -69,7 +69,89 @@ export function DocSetupModal({ meta, canCache, onSave }) {
   );
 }
 
-export function SettingsModal({ settings, meta, defaultTemplate, onSave, onClose }) {
+function SyncSection({ syncStatus, onConnectSync, onDisconnectSync, onSyncNow }) {
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  if (syncStatus.enabled) {
+    return (
+      <>
+        <h3 className="modal-section">Cross-device sync</h3>
+        <p className="modal-hint">
+          Auto-sync is on — progress syncs through a secret gist on your GitHub account.
+          {syncStatus.lastSync && ` Last synced ${new Date(syncStatus.lastSync).toLocaleTimeString()}.`}
+          {syncStatus.lastError && ` Last attempt failed: ${syncStatus.lastError}`}
+        </p>
+        <div className="modal-actions sync-actions">
+          <button className="text-btn" onClick={onSyncNow}>
+            Sync now
+          </button>
+          <button className="text-btn" onClick={onDisconnectSync}>
+            Disconnect this device
+          </button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <h3 className="modal-section">Cross-device sync</h3>
+      <p className="modal-hint">
+        Sync progress automatically through a secret gist on your GitHub account. Create a token
+        with only the <b>gist</b> scope at{' '}
+        <a
+          href="https://github.com/settings/tokens/new?scopes=gist&description=Study%20PDF%20Companion%20sync"
+          target="_blank"
+          rel="noreferrer"
+        >
+          github.com/settings/tokens
+        </a>{' '}
+        and paste it here on each device. PDFs never leave the device — only progress data syncs.
+      </p>
+      <input
+        type="password"
+        placeholder="GitHub token (gist scope)"
+        value={token}
+        onChange={(e) => setToken(e.target.value.trim())}
+        autoComplete="off"
+      />
+      {error && <p className="modal-hint sync-error">{error}</p>}
+      <div className="modal-actions sync-actions">
+        <button
+          className="primary-btn"
+          disabled={busy || !token}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              await onConnectSync(token);
+              setToken('');
+            } catch (err) {
+              setError(err.message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? 'Connecting…' : 'Connect'}
+        </button>
+      </div>
+    </>
+  );
+}
+
+export function SettingsModal({
+  settings,
+  meta,
+  defaultTemplate,
+  onSave,
+  onClose,
+  syncStatus,
+  onConnectSync,
+  onDisconnectSync,
+  onSyncNow,
+}) {
   const [template, setTemplate] = useState(settings.promptTemplate);
   const [includePrev, setIncludePrev] = useState(settings.includePrevSlideText);
   const [cacheFiles, setCacheFiles] = useState(settings.cacheFiles);
@@ -114,6 +196,12 @@ export function SettingsModal({ settings, meta, defaultTemplate, onSave, onClose
         />
         Offer to store opened PDFs in the browser for quick reopen
       </label>
+      <SyncSection
+        syncStatus={syncStatus}
+        onConnectSync={onConnectSync}
+        onDisconnectSync={onDisconnectSync}
+        onSyncNow={onSyncNow}
+      />
       <div className="modal-actions">
         <button
           className="primary-btn"

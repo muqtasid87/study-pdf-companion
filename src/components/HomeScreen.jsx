@@ -7,6 +7,9 @@ export default function HomeScreen({
   onDeleteDoc,
   onExportSync,
   onImportSync,
+  syncStatus,
+  onSyncNow,
+  onOpenSettings,
 }) {
   const fileRef = useRef(null);
   const importRef = useRef(null);
@@ -55,6 +58,20 @@ export default function HomeScreen({
       </div>
 
       <div className="sync-row">
+        {syncStatus?.enabled && (
+          <span className={`sync-status${syncStatus.lastError ? ' sync-status-error' : ''}`}>
+            {syncStatus.lastError
+              ? '⚠ sync error'
+              : syncStatus.lastSync
+                ? `synced ${new Date(syncStatus.lastSync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                : 'sync on'}
+          </span>
+        )}
+        {syncStatus?.enabled && (
+          <button className="text-btn" title="Pull + push sync state now" onClick={onSyncNow}>
+            ⟳ Sync now
+          </button>
+        )}
         {docs.length > 0 && (
           <button
             className="text-btn"
@@ -82,6 +99,13 @@ export default function HomeScreen({
             e.target.value = '';
           }}
         />
+        <button
+          className="text-btn"
+          title="Settings (incl. auto-sync setup)"
+          onClick={onOpenSettings}
+        >
+          ⚙
+        </button>
       </div>
 
       {docs.length > 0 && (

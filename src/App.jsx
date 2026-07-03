@@ -6,6 +6,7 @@ import { docReducer, makeInitialState, nextRemaining } from './state/docReducer'
 import { copySlideForAI, buildSessionPrompt, openAiPopup } from './lib/ai';
 import { exportStudiedPdf, downloadBlob } from './lib/exportPdf';
 import { buildSyncData, importSyncData } from './lib/syncFile';
+import { connectSync, disableSync, getSyncStatus, isSyncEnabled, syncNow } from './lib/gistSync';
 import { clearThumbsFor } from './lib/thumbs';
 import HomeScreen from './components/HomeScreen';
 import Toolbar, { HIGHLIGHT_COLORS } from './components/Toolbar';
@@ -50,11 +51,15 @@ export default function App() {
   const [cached, setCached] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const [syncStatus, setSyncStatus] = useState(getSyncStatus());
+
   const bytesRef = useRef(null);
   const dirtyRef = useRef(false);
   const toastTimerRef = useRef(null);
   const deletingRef = useRef(false);
   const prevDeletedCountRef = useRef(0);
+  const docMetaRef = useRef(null);
+  docMetaRef.current = docMeta;
 
   const remainingCount = state.pageCount - state.deleted.size;
 
@@ -68,17 +73,57 @@ export default function App() {
     setHomeDocs(await db.listDocuments());
   }, []);
 
-  // Initial load: settings + recent docs.
+  const reloadSettings = useCallback(async () => {
+    const saved = await db.getSettings();
+    if (saved) {
+      setSettings({ ...DEFAULT_SETTINGS, ...saved });
+      if (saved.defaultColor) setColor(saved.defaultColor);
+    }
+  }, []);
+
+  // Pull-merge-push against the sync gist. Quiet failures for background
+  // runs; explicit user actions surface errors via toast.
+  const runSync = useCallback(
+    async ({ announceErrors = false } = {}) => {
+      if (!isSyncEnabled()) return null;
+      try {
+        const open = docMetaRef.current;
+        const res = await syncNow({ skipHashes: open ? [open.hash] : [] });
+        if (res?.settingsApplied) await reloadSettings();
+        if (!docMetaRef.current) await refreshHomeDocs();
+        if (res && (res.updated || res.added)) {
+          showToast(`Synced from your other device: ${res.updated} updated, ${res.added} added.`);
+        }
+        return res;
+      } catch (err) {
+        if (announceErrors) showToast(`Sync failed: ${err.message}`);
+        return null;
+      } finally {
+        setSyncStatus(getSyncStatus());
+      }
+    },
+    [refreshHomeDocs, reloadSettings, showToast]
+  );
+  const runSyncRef = useRef(runSync);
+  runSyncRef.current = runSync;
+
+  // Initial load: settings + recent docs, then a background sync pull.
   useEffect(() => {
     (async () => {
-      const saved = await db.getSettings();
-      if (saved) {
-        setSettings({ ...DEFAULT_SETTINGS, ...saved });
-        if (saved.defaultColor) setColor(saved.defaultColor);
-      }
+      await reloadSettings();
       await refreshHomeDocs();
+      runSyncRef.current();
     })();
-  }, [refreshHomeDocs]);
+  }, [refreshHomeDocs, reloadSettings]);
+
+  // Best-effort push when the tab is hidden/closed.
+  useEffect(() => {
+    const h = () => {
+      if (isSyncEnabled()) runSyncRef.current();
+    };
+    window.addEventListener('pagehide', h);
+    return () => window.removeEventListener('pagehide', h);
+  }, []);
 
   // ---- Opening documents ------------------------------------------------
 
@@ -172,6 +217,7 @@ export default function App() {
     setModal(null);
     setTrayOpen(false);
     await refreshHomeDocs();
+    runSyncRef.current();
   }, [refreshHomeDocs]);
 
   // ---- Persistence --------------------------------------------------------
@@ -203,6 +249,14 @@ export default function App() {
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
   }, [docMeta, cached]);
+
+  // Debounced sync push while studying (deletes/strokes settle for 5s).
+  useEffect(() => {
+    if (!docMeta || !isSyncEnabled()) return undefined;
+    const t = setTimeout(() => runSyncRef.current(), 5000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.deleted, state.strokesByPage]);
 
   // Auto-open the tray on the first delete of a session.
   useEffect(() => {
@@ -308,6 +362,24 @@ export default function App() {
     [refreshHomeDocs, showToast]
   );
 
+  const handleConnectSync = useCallback(
+    async (token) => {
+      const res = await connectSync(token); // throws with a readable message on bad tokens
+      setSyncStatus(getSyncStatus());
+      if (res?.settingsApplied) await reloadSettings();
+      await refreshHomeDocs();
+      const pulled = (res?.updated ?? 0) + (res?.added ?? 0);
+      showToast(pulled ? `Sync connected — pulled ${pulled} lecture${pulled === 1 ? '' : 's'}.` : 'Sync connected.');
+    },
+    [refreshHomeDocs, reloadSettings, showToast]
+  );
+
+  const handleDisconnectSync = useCallback(() => {
+    disableSync();
+    setSyncStatus(getSyncStatus());
+    showToast('Sync disconnected on this device. The gist on GitHub is untouched.');
+  }, [showToast]);
+
   // ---- Keyboard shortcuts ---------------------------------------------------
 
   useEffect(() => {
@@ -350,6 +422,30 @@ export default function App() {
 
   // ---- Render ---------------------------------------------------------------
 
+  const settingsModal = modal?.type === 'settings' && (
+    <SettingsModal
+      settings={settings}
+      meta={docMeta}
+      defaultTemplate={DEFAULT_TEMPLATE}
+      onClose={() => setModal(null)}
+      syncStatus={syncStatus}
+      onConnectSync={handleConnectSync}
+      onDisconnectSync={handleDisconnectSync}
+      onSyncNow={() => runSync({ announceErrors: true })}
+      onSave={async (nextSettings, docNames) => {
+        const stamped = { ...nextSettings, updatedAt: Date.now() };
+        setSettings(stamped);
+        await db.saveSettings(stamped);
+        if (docNames) {
+          const meta = { ...docMeta, ...docNames };
+          setDocMeta(meta);
+          await db.putDocument(meta);
+        }
+        setModal(null);
+      }}
+    />
+  );
+
   if (!pdf || !docMeta) {
     return (
       <>
@@ -359,6 +455,9 @@ export default function App() {
           onOpenRecent={openRecent}
           onExportSync={handleExportSync}
           onImportSync={handleImportSync}
+          syncStatus={syncStatus}
+          onSyncNow={() => runSync({ announceErrors: true })}
+          onOpenSettings={() => setModal({ type: 'settings' })}
           onDeleteDoc={async (d) => {
             if (window.confirm(`Remove "${d.lectureTitle || d.fileName}" and its saved progress?`)) {
               await db.deleteDocument(d.hash);
@@ -379,6 +478,7 @@ export default function App() {
             e.target.value = '';
           }}
         />
+        {settingsModal}
         <Toast toast={toast} onAction={(t) => t.action?.run()} />
       </>
     );
@@ -501,25 +601,7 @@ export default function App() {
         />
       )}
 
-      {modal?.type === 'settings' && (
-        <SettingsModal
-          settings={settings}
-          meta={docMeta}
-          defaultTemplate={DEFAULT_TEMPLATE}
-          onClose={() => setModal(null)}
-          onSave={async (nextSettings, docNames) => {
-            const stamped = { ...nextSettings, updatedAt: Date.now() };
-            setSettings(stamped);
-            await db.saveSettings(stamped);
-            if (docNames) {
-              const meta = { ...docMeta, ...docNames };
-              setDocMeta(meta);
-              await db.putDocument(meta);
-            }
-            setModal(null);
-          }}
-        />
-      )}
+      {settingsModal}
 
       {modal?.type === 'fallback' && (
         <CopyFallbackModal text={modal.text} imgBlob={modal.imgBlob} onClose={() => setModal(null)} />
